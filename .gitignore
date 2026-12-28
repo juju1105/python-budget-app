@@ -9,4 +9,4 @@ demo*/
 .lock
 *.jsonl
 
-/docs/PRESENTATION.md
+/docs/*.md
