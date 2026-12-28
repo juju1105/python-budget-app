@@ -4,7 +4,7 @@
 
 Python 3.10 이상과 표준 라이브러리만 사용합니다. 압축을 풀고 이 README가 있는 폴더에서 터미널을 여세요. 환경에 따라 `python3` 대신 `python`을 사용하세요.
 
-[과제 목표와 구현 원리](#과제-목표와-구현-원리) · [발표 및 시연 가이드](docs/PRESENTATION.md)
+[과제 목표와 구현 원리](#과제-목표와-구현-원리)
 
 ## 번호 메뉴
 
@@ -120,7 +120,7 @@ python3 -m budget_app backup
 
 ## 과제 목표와 구현 원리
 
-[2분 발표 대본과 시연 가이드](docs/PRESENTATION.md) · [기능별 촬영 순서](docs/SCREENSHOTS.md)
+[기능별 촬영 순서](docs/SCREENSHOTS.md)
 
 ### 1. 거래를 저장하고 다시 사용하는 과정
 

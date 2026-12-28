@@ -8,3 +8,5 @@ demo*/
 *.zip
 .lock
 *.jsonl
+
+/docs/PRESENTATION.md
