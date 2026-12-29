@@ -4,7 +4,7 @@
 
 Python 3.10 이상과 표준 라이브러리만 사용합니다. 압축을 풀고 이 README가 있는 폴더에서 터미널을 여세요. 환경에 따라 `python3` 대신 `python`을 사용하세요.
 
-[재실행 확인](#재실행-확인) · [CSV 오류 처리](#csv-오류-처리) · [종료 코드](#종료-코드) · [구현 원리](#과제-목표와-구현-원리) · [성능 측정](#성능-측정)
+[핵심 명령](#핵심-명령) · [재실행 확인](#재실행-확인) · [CSV 오류 처리](#csv-오류-처리) · [종료 코드](#종료-코드) · [구현 원리](#과제-목표와-구현-원리) · [성능 측정](#성능-측정)
 
 ## 번호 메뉴
 
@@ -30,6 +30,21 @@ meal,회사
 
 저장 후 표시되는 ID는 수정과 삭제에 사용합니다. 날짜는 실제 달력 기준이며 금액은 쉼표 없는 양의 정수(원)입니다. 오류 시 안내를 확인하고 다시 실행하세요. 성공은 0, 실패는 0 이외의 종료 코드를 반환합니다.
 
+## 핵심 명령
+
+아래 표는 빈 장부에서 점심값 한 건을 등록하고, 금액을 수정해 내보낸 뒤 삭제하는 순서입니다. 각 명령 앞에 `python3 -m budget_app`을 붙이고 `TX-ID`는 첫 단계에서 받은 전체 ID로 바꾸세요. 실제 장부를 바꾸지 않도록 모든 명령에 같은 시연용 경로(예: `-data-dir ./demo-flow`)를 지정하세요.
+
+| 순서 | 명령과 입력 | 확인할 결과 | 실행 코드 |
+|---|---|---|---|
+| 1. 추가 | `add`에 위의 여섯 값 입력 | `[저장 완료] id=TX-…` | [add](budget_app/cli.py#L158-L161) |
+| 2. 목록 | `list -limit 1` | 같은 ID의 15,000원 거래 | [list](budget_app/cli.py#L162-L163) |
+| 3. 검색 | `search -category food -q 점심 -tag meal` | 세 조건을 만족하는 한 건 | [search](budget_app/cli.py#L164-L166) |
+| 4. 수정 | `update -id TX-ID -amount 13000` | ID는 유지하고 금액만 변경 | [update](budget_app/cli.py#L167-L170) |
+| 5. 요약 | `summary -month 2024-01 -top 1` | 총 지출 13,000원, 1위 food | [summary](budget_app/cli.py#L186-L188) |
+| 6. 내보내기 | `export -month 2024-01 -out lunch.csv` | 헤더와 금액 13000인 한 행 | [export](budget_app/cli.py#L189-L191) |
+| 7. 삭제 | `delete -id TX-ID` 후 `list` | 데이터 없음 | [delete](budget_app/cli.py#L167-L170) |
+| 8. 가져오기 | `import -from lunch.csv` | 새 ID로 한 건 등록 | [import](budget_app/cli.py#L192-L204) |
+
 ## 재실행 확인
 
 macOS 또는 Linux에서 아래 명령을 순서대로 실행하면 임시 폴더에만 시연 데이터가 저장됩니다. 각 명령은 새 Python 프로세스에서 실행됩니다. ID는 실행할 때마다 달라집니다.
@@ -51,9 +66,24 @@ search  TX-4a56860aee6e41daa5d01dc577b3e5c9 | 2024-01-15 | expense | food       
 
 세 명령에서 ID와 거래 내용이 같습니다. 새 터미널에서 이어서 실행하려면 `echo "$D"`로 확인한 폴더 경로를 다시 지정하세요. [재실행 테스트](test_budget.py)에서도 독립 프로세스 간 거래 ID와 예산을 비교합니다.
 
+### 어떤 파일을 다시 읽는가
+
+아래 표의 각 행에서 저장 명령이 끝난 뒤 **같은 `-data-dir`**으로 조회 명령을 새로 실행합니다. [자동 검증](test_budget.py#L219)은 네 파일의 JSON 값을 직접 확인한 뒤 별도 Python 프로세스에서 다시 조회합니다.
+
+| 저장 명령 | 저장 파일 | 재실행 명령 | 비교할 값 |
+|---|---|---|---|
+| `category add -name cafe` | `categories.jsonl` | `category list` | 이름 cafe |
+| `add` | `transactions.jsonl` | `search -category cafe` | 거래 ID와 금액 |
+| `budget set -month 2024-01 -amount 14000` | `budgets.jsonl` | `budget get -month 2024-01` | 2024년 1월 예산 14,000원 |
+| `repeat add` | `rules.jsonl` | `repeat list` | 규칙 ID |
+
+```sh
+python3 -m unittest -v test_budget.ConsoleTests.test_four_files_across_processes
+```
+
 ### 예산과 카테고리 보호 확인
 
-같은 장부에 14,000원 예산을 설정합니다. 사용률은 **총지출 ÷ 예산 × 100**을 소수 첫째 자리로 반올림합니다. 경고는 지출이 예산을 초과할 때만 표시합니다.
+처음에 만든 임시 장부 `$D`에서 확인합니다. [budget set](budget_app/service.py#L95-L98)은 월과 금액을 검증해 `budgets.jsonl`에 저장합니다. 다음 실행에서 [Repository](budget_app/storage.py#L60-L62)가 월별 예산을 읽습니다. [budget get](budget_app/cli.py#L179-L185)은 해당 월의 금액을 보여 주고 [summary](budget_app/service.py#L112-L116)는 같은 값을 지출과 비교합니다. 사용률은 **총지출 ÷ 예산 × 100**을 소수 첫째 자리로 반올림합니다. 경고는 지출이 예산을 초과할 때만 표시합니다.
 
 ```console
 $ python3 -m budget_app -data-dir "$D" budget set -month 2024-01 -amount 14000
@@ -70,6 +100,8 @@ $ python3 -m budget_app -data-dir "$D" category remove -name food
 $ python3 -m budget_app -data-dir "$D" export -out "$D/january.csv" -month 2024-01
 [완료] $D/january.csv (1건)
 ```
+
+**[카테고리 삭제 기준](budget_app/service.py#L52-L71)** — 등록된 이름인지 확인하고 마지막 한 개는 보호합니다. 그다음 거래와 반복 규칙에서 참조를 하나라도 찾으면 삭제를 거부합니다. 예를 들어 `search -category food`에 결과가 없어도 `repeat list`에 food 규칙이 있으면 삭제할 수 없습니다.
 
 ## 명령 예시
 
@@ -128,6 +160,14 @@ date,type,category,amount,memo,tags
 
 가져올 때 선택 열은 헤더에서 생략하거나 값을 비워 두세요. 추가 열과 중복 열은 허용하지 않습니다. 기본 모드에서는 오류가 하나라도 있으면 전체 등록을 취소합니다. **가져올 때마다 새 ID를 발급하므로 같은 파일을 다시 가져오면 거래가 중복됩니다.** 사용자 정의 카테고리는 먼저 등록하세요.
 
+[공통 열 정의 FIELDS](budget_app/service.py#L14)를 읽기와 쓰기에 함께 사용합니다. 입력은 열 순서와 관계없이 헤더 이름으로 연결하고 각 행의 열 수가 헤더와 맞는지 검사합니다. 출력은 항상 위 표의 여섯 열 순서입니다.
+
+| 코드 위치 | 역할 |
+|---|---|
+| [Ledger.csv_rows](budget_app/service.py#L147-L166) | `csv.DictReader`로 읽어 행별 검증과 성공·실패 집계를 수행합니다. |
+| [Ledger.load](budget_app/service.py#L168-L202) | 전체 취소 여부를 결정하고, 유효한 거래만 정렬해 기존 장부와 병합합니다. |
+| [Ledger.export](budget_app/service.py#L135-L145) | `csv.DictWriter`로 헤더를 기록하고 검색된 거래만 한 행씩 씁니다. |
+
 ### CSV 오류 처리
 
 예를 들어 아래 데이터를 UTF-8로 저장한 `mixed.csv`에는 정상 거래 2건과 금액이 0인 거래 1건이 있습니다.
@@ -139,27 +179,18 @@ date,type,category,amount
 2024-01-20,income,salary,3000000
 ```
 
-| 실행 방법 | 저장 결과 | 다음 행동 |
+헤더를 1행으로 계산하므로 **3행의 금액 0**이 문제입니다. 두 모드 모두 표준 오류에 `[오류] CSV 3행: 금액과 개수는 0보다 큰 정수여야 합니다`와 입력 힌트를 표시합니다.
+
+| 실행 방법 | 3행 오류 발생 시 저장 결과 | 안전한 재시도 |
 |---|---|---|
-| `python3 -m budget_app import -from mixed.csv` | `imported=0, valid=2, failed=1` (종료 1) | 저장된 행이 없으므로 3행을 고치고 전체 파일로 재시도 |
-| `python3 -m budget_app import -from mixed.csv -partial` | `[부분 완료] imported=2, skipped=1` (종료 3) | **3행만** 고쳐 헤더와 함께 새 CSV로 등록 |
-| `python3 -m budget_app import -from fixed.csv` | 수정한 한 건이 정상이면 `[완료] imported=1, skipped=0` (종료 0) | 목록에서 확인 |
+| `python3 -m budget_app import -from mixed.csv` | 전체 취소 · `imported=0, valid=2, failed=1` · 종료 1 | 3행을 고치고 전체 파일을 다시 등록 |
+| `python3 -m budget_app import -from mixed.csv -partial` | 2·4행 저장 · `imported=2, skipped=1` · 종료 3 | **헤더와 수정한 3행만** 새 파일에 넣어 등록 |
 
-번호 메뉴 9번에서 정상 행만 저장할지 묻는 질문에 `y`를 입력해도 부분 모드가 적용됩니다. 엔터는 전체 취소 정책을 유지합니다. 두 모드 모두 실패한 각 행의 번호와 원인을 표준 오류로 출력합니다. 위 예시의 진단은 다음과 같습니다.
-
-```text
-[오류] CSV 3행: 금액과 개수는 0보다 큰 정수여야 합니다 (쉼표나 단위 없이 입력하세요 (예: 15000))
-```
+번호 메뉴 9번에서는 엔터로 기본 정책을 선택하고, `y`로 정상 행만 저장합니다. [행별 보고](budget_app/cli.py#L37-L38)와 [최종 집계](budget_app/cli.py#L192-L204)는 각각 오류 위치와 실제 저장 건수를 알려 줍니다.
 
 - 열 수 불일치, 잘못된 날짜·타입·금액, 미등록 카테고리는 개별 행의 오류입니다. 여러 줄 메모는 해당 레코드의 마지막 물리 행 번호로 표시합니다.
 - 정상 행이 하나도 없고 오류가 있으면 부분 모드에서도 저장하지 않고 1로 종료합니다. 헤더만 있는 파일은 0건 성공입니다.
 - 헤더 오류, UTF-8 해독 실패, 따옴표가 닫히지 않아 행을 구분할 수 없는 경우 두 모드 모두 중단합니다. 정상 행도 전체 입력을 확인한 뒤 한 번에 반영합니다.
-
-| 코드 위치 | 역할 |
-|---|---|
-| [Ledger.csv_rows](budget_app/service.py#L147-L166) | `csv.DictReader`로 읽어 행별 검증과 성공·실패 집계를 수행합니다. |
-| [Ledger.load](budget_app/service.py#L168-L202) | 전체 취소 여부를 결정하고, 유효한 거래만 정렬해 기존 장부와 병합합니다. |
-| [Ledger.export](budget_app/service.py#L135-L145) | `csv.DictWriter`로 헤더를 기록하고 검색된 거래만 한 행씩 씁니다. |
 
 ### 반복 내역과 백업
 
@@ -179,13 +210,26 @@ python3 -m budget_app backup
 
 단일 명령을 실행한 직후 macOS와 Linux에서 `echo $?`로 확인할 수 있습니다. 처리 결과는 표준 출력(stdout), 오류와 해결 힌트는 표준 오류(stderr)에 표시됩니다.
 
-| 코드 | 의미 | 예시 |
+| 코드 | 의미 | 실행 예시 (앞에 `python3 -m budget_app` 추가) |
 |---|---|---|
-| 0 | 정상 종료 | 저장 성공, 빈 검색 결과, 도움말 |
-| 1 | 검증 또는 파일 처리 실패 | 금액 0, 잘못된 날짜, 없는 ID, CSV 전체 취소, 기존 파일 덮어쓰기 거부 |
-| 2 | 명령 구문 오류 | `delete`에서 필수 `-id` 누락, 알 수 없는 옵션 |
-| 3 | CSV 일부 저장 | `-partial`로 정상 행은 저장했고 오류 행은 건너뜀. 전체 재시도 시 중복 주의 |
+| 0 | 정상 종료, 빈 검색 결과 포함 | `list -limit 1` |
+| 1 | 검증·파일 오류, CSV 전체 취소 | `list -limit 0` |
+| 2 | 명령 구문 오류 | `delete`에서 필수 `-id` 누락 |
+| 3 | CSV 일부 저장 | 위 예시 파일로 `import -from mixed.csv -partial` 실행 |
 | 130 | 단일 명령 입력 중단 | `add` 입력 중 Ctrl+C 또는 EOF |
+
+```console
+$ python3 -m budget_app -help > /dev/null
+$ echo $?
+0
+$ python3 -m budget_app list -limit 0
+[오류] 금액과 개수는 0보다 큰 정수여야 합니다
+[힌트] 쉼표나 단위 없이 입력하세요 (예: 15000)
+$ echo $?
+1
+```
+
+[예외 처리](budget_app/cli.py#L33-L53)는 입력 중단을 먼저 처리한 뒤 일반 `Exception`을 포착합니다. 이때 스택트레이스 출력 없이 원인과 힌트만 stderr로 보냅니다. `SystemExit`은 이 범위 밖이므로 argparse의 2와 부분 저장의 3은 그대로 전달됩니다. [자동 테스트](test_budget.py#L105-L113)는 새 프로세스의 종료 코드와 stderr에 `Traceback`이 없는지 확인합니다.
 
 번호 메뉴는 한 작업이 실패해도 다음 선택을 받습니다. 메뉴에서 0을 선택하거나 메뉴 입력을 중단하면 정상 종료합니다.
 
@@ -202,6 +246,8 @@ python3 -m budget_app backup
 
 ### 내부 저장은 JSONL, 파일 교환은 CSV를 사용하는 이유
 
+거래 ID와 금액 타입을 보존하며 한 줄씩 읽기 위해 장부에는 JSONL을, 다른 프로그램과 표를 주고받기 위해 내보내기와 가져오기에는 CSV를 사용합니다.
+
 | 선택 기준 | JSONL | CSV |
 |---|---|---|
 | 구조와 타입 | 객체마다 키가 있고 숫자와 문자열을 구분합니다. 키가 반복되어 용량이 커질 수 있습니다. | 헤더를 한 번만 써서 같은 열이 반복되는 표에 간결합니다. 읽은 금액은 문자열이므로 정수 변환이 필요합니다. |
@@ -212,6 +258,13 @@ python3 -m budget_app backup
 예를 들어 내부 거래에는 `"amount": 15000`과 `"occurrence": ""`를 함께 저장합니다. CSV에는 반복 생성 키와 ID를 내보내지 않습니다. **다른 앱에서 볼 때는 CSV, 장부 전체를 복구할 때는 ZIP 백업**을 사용하세요.
 
 ### 수정·삭제 중 파일 보호
+
+[수정과 삭제](budget_app/service.py#L40-L50)는 먼저 ID를 찾습니다. 없으면 저장 전에 중단합니다. 있으면 다음과 같이 새 파일의 내용을 결정합니다.
+
+| 작업 | 임시 파일에 기록할 내용 | 교체 후 결과 |
+|---|---|---|
+| 수정 | 대상 ID를 제외한 나머지와 검증한 수정본을 날짜순으로 병합 | 기존 ID 한 건의 값만 변경 |
+| 삭제 | 대상 ID를 제외한 나머지만 기록 | 해당 ID만 사라짐 |
 
 원본을 먼저 비우면 쓰다가 중단됐을 때 이전 거래까지 잃을 수 있습니다. [atomic](budget_app/storage.py#L14-L29)은 같은 폴더에 임시 파일을 만들고 `flush`와 `fsync`를 마친 다음 `os.replace`로 대상 파일 하나를 교체합니다. 삭제도 해당 ID만 뺀 새 파일을 만드는 방식입니다. 교체 전 쓰기나 교체 자체가 실패하면 원본은 그대로이며 `finally`에서 임시 파일 정리를 시도합니다. 정리 권한까지 없다면 임시 파일이 남을 수 있습니다.
 
@@ -234,16 +287,16 @@ python3 -m budget_app backup
 
 ### 2. 점심값 한 건이 거치는 네 계층
 
-| 계층 | 받는 값과 반환·출력 | 상태와 책임 |
+| 계층 | 입력 → 출력 | 맡는 상태와 책임 |
 |---|---|---|
-| [CLI](budget_app/cli.py) | 옵션과 키보드 입력을 받아 결과 표·힌트·종료 코드를 전달합니다. | 한 명령의 인자와 메뉴 선택을 관리합니다. |
-| [서비스](budget_app/service.py) | `Ledger`가 입력 사전과 검색 조건을 받아 거래 객체, 요약 문자열 또는 등록 결과를 만듭니다. | 정렬, 합계, 중복 검사 등 작업 중 필요한 상태를 관리하고 저장을 요청합니다. |
-| [모델](budget_app/models.py) | `Transaction`이 거래 필드를 묶고 `validate`가 잘못된 값을 거부합니다. | 한 거래의 불변 값을 보유하며 파일이나 터미널을 다루지 않습니다. |
-| [저장소](budget_app/storage.py) | `Repository`가 JSONL 행을 거래로 읽고 전달받은 거래를 파일에 기록합니다. | 저장 경로와 카테고리·예산을 관리하며 거래는 한 건씩 읽습니다. |
+| [CLI](budget_app/cli.py) | 명령·키보드 입력 → 표·힌트·종료 코드 | 현재 메뉴와 옵션 |
+| [서비스](budget_app/service.py) | 거래·검색 조건 → 처리 결과·합계 | 정렬, 집계, 중복 검사 |
+| [모델](budget_app/models.py) | 필드 값 → 거래 한 건 | 불변 필드와 유효성 검사 |
+| [저장소](budget_app/storage.py) | JSONL ↔ 거래 객체 | 파일 경로, 카테고리·예산, 안전한 기록 |
 
-호출 방향은 **CLI → Ledger → Repository**입니다. CLI가 `Ledger(Repository(root))`로 저장소를 전달합니다. 거래를 추가하면 `Ledger.make`가 모델을 만들고 `Ledger.insert`가 `repo.records()`로 기존 거래를 읽어 `repo.write(...)`에 병합 결과를 넘깁니다. 저장소는 서비스를 호출하지 않습니다.
+**Transaction은 한 건을 표현하고 Ledger는 여러 건을 처리합니다.** 예를 들어 `Transaction.validate`는 점심값이 양수인지 확인하고, `Ledger.summary`는 여러 거래를 읽어 월 지출을 계산합니다.
 
-예를 들어 목록의 열 너비는 CLI에서 조정합니다. 이때 예산 계산식이나 파일 저장 코드는 그대로 유지할 수 있습니다.
+호출 방향은 **CLI → Ledger → Repository**입니다. CLI가 `Ledger(Repository(root))`로 저장소를 전달하고, `Ledger.insert`는 `repo.records()`로 기존 거래를 읽어 `repo.write(...)`에 병합 결과를 넘깁니다.
 
 ### 3. 10만 건에서 최근 3건만 읽는 방법
 
@@ -254,6 +307,12 @@ table(islice(repo.records(), positive(a.limit)))
 ```
 
 파일에 최신 날짜가 먼저 오므로 `list -limit 3`은 최대 세 거래만 변환합니다. 반면 월별 요약은 파일 끝까지 읽을 수 있습니다. 이때도 거래 전체를 목록으로 모으지 않고 수입 합계와 카테고리별 지출 합계만 유지합니다. 날짜 순서를 유지하는 대가로 거래 추가·수정·삭제 시 파일 전체를 다시 씁니다.
+
+| 작업 | 메모리에 유지하는 범위 | 확인 방법 |
+|---|---|---|
+| 목록·검색 | 한 건씩 검증하고 전달합니다. 목록은 N건에서 멈춥니다. | [테스트](test_budget.py#L188-L194)에서 잘못된 두 번째 행은 `-limit 1`일 때 읽지 않습니다. |
+| 월별 집계 | 현재 거래와 수입 합계, 카테고리별 합계 | 거래 수 대신 카테고리 수에 따라 합계 저장 공간이 늘어납니다. |
+| CSV 등록 | 한 번에 1,000건씩 정렬하고 임시 파일 이름은 별도 보관합니다. 병합 시 최대 16개 입력 파일에서 다음 후보를 읽습니다. | [배치와 병합 코드](budget_app/service.py#L175-L201) · [최대 RSS 실측](#성능-측정) |
 
 ### 4. 예외 처리 데코레이터를 둔 이유
 
@@ -268,7 +327,9 @@ def main() -> None:
 
 `@handle_errors`는 `main = handle_errors(main)`과 같은 의미입니다. 단일 명령에서 금액 0을 입력하면 검증 함수가 오류를 발생시키고, 감싸고 있는 함수가 원인과 힌트를 출력한 뒤 1을 반환합니다. 성공하면 0을 반환합니다. [진입 모듈](budget_app/__main__.py)의 `raise SystemExit(main())`이 이 값을 종료 코드로 전달합니다.
 
-이렇게 하면 각 거래 처리 함수에 오류 출력 코드를 반복할 필요가 없습니다. 번호 메뉴에서는 실패해도 다음 선택을 받을 수 있도록 메뉴 반복문이 오류를 따로 처리합니다. [handle_errors](budget_app/cli.py#L41-L53)는 단일 명령의 일반 예외와 입력 중단을 처리하고 종료 코드를 반환합니다. 검증 규칙은 모델과 서비스에 있고, `show_error`와 `error_hint`가 오류별 안내를 담당합니다. 인자 해석 실패(2)와 부분 저장(3)은 별도 처리합니다. 거래 내용 로깅이나 실행 시간 기록은 이 데코레이터의 범위에 포함하지 않습니다. 성능 측정은 별도 스크립트에서만 수행합니다.
+**담당 범위**는 일반 예외·입력 중단을 공통 형식으로 안내하고 종료 코드로 바꾸는 일입니다. [메뉴](budget_app/cli.py#L304-L316)는 같은 `show_error`를 사용한 뒤 다음 선택을 받습니다.
+
+**별도로 처리하는 기능**은 모델·서비스의 입력 검증, argparse의 구문 검사, CSV 부분 저장 집계입니다. 데코레이터는 거래 내용을 로그 파일에 남기거나 시간을 측정하지 않습니다. 실행 시간은 [benchmark.py](benchmark.py)에서만 측정합니다.
 
 ### 5. 타입 힌트로 입력과 결과를 구분하는 방법
 
@@ -292,9 +353,13 @@ def make(self, fields: dict[str, str], old: Transaction | None = None) -> Transa
 ```python
 # ledger는 Ledger 인스턴스, tx는 기존 Transaction 객체
 ledger.make({"amount": "15000"}, old="TX-123")  # 잘못된 타입
+ledger.make({"amount": 15000}, old=tx)          # fields의 값은 str이어야 함
+amount: int = ledger.make({"amount": "15000"}, old=tx)  # 반환값은 Transaction
 ledger.make({"amount": "0"}, old=tx)            # 실행 중 ValidationError
 ledger.make({"amount": "15000"}, old=tx)        # 정상, 정수 금액의 거래 반환
 ```
+
+함수 선언만으로 입력 사전의 값과 결과 타입을 알 수 있습니다. 정적 검사기는 위 예시의 잘못된 `old` 인자, 정수로 넘긴 사전 값, 잘못된 반환값 대입을 지적할 수 있습니다. 금액이 필요하면 `ledger.make(...).amount`를 사용합니다.
 
 ## 성능 측정
 
@@ -315,9 +380,14 @@ python3 benchmark.py --rows 10000 --repeats 3
 python3 benchmark.py --rows 100000 --repeats 3
 ```
 
-**결과 해석** — 최신 20건 조회는 10만 건에서도 20건만 변환합니다. 월별 요약과 내보내기는 전체를 읽습니다. 수정은 첫 번째 거래를 바로 찾아도 나머지 파일을 전부 다시 써야 합니다. 여러 건을 등록할 때는 `add`를 반복하는 것보다 CSV로 일괄 처리하면 재작성 횟수를 줄일 수 있습니다.
+### 병목과 개선책
 
-가져오기는 1,000건씩 정렬한 임시 파일을 만들고 최대 16개씩 병합합니다. 10만 건이면 정렬 파일 100개가 중간 파일 7개로 줄고, 마지막 병합 결과는 기존 장부에 바로 전달됩니다. 중간 파일의 반복 읽기·쓰기를 줄이는 대신 임시 디스크 공간과 여러 파일 핸들이 필요합니다.
+| 작업 | 병목 | 현재 적용한 방식 | 남는 비용 또는 추가 개선 방향 |
+|---|---|---|---|
+| 최근 목록 | 매번 전체 정렬 시 불필요한 읽기 | 저장할 때 최신순 유지, 조회 시 `islice`로 제한 | 쓰기 시 정렬 순서를 유지해야 함 |
+| CSV 가져오기 | 전체 정렬의 메모리 부담과 중간 파일 재작성 | 1,000건씩 정렬하고 16개씩 병합. 10만 건은 정렬 파일 100개 → 중간 파일 7개 → 장부 반영 | 임시 디스크 공간 필요 |
+| 수정·삭제 | 첫 거래를 찾아도 전체 파일 재작성 | 기존 거래를 한 건씩 읽어 임시 파일에 쓰고 한 번만 교체 | 수정이 빈번하면 월별 파일 분할 검토. 현재는 단일 거래 파일 |
+| 요약·내보내기 | 대상 거래를 모두 확인해야 함 | 한 건씩 집계하거나 CSV에 즉시 기록 | 같은 월의 반복 조회가 많으면 월별 색인 검토 |
 
 ## 테스트
 
@@ -407,7 +477,7 @@ python3 benchmark.py --rows 100000 --repeats 3
 
 ### 14. 실패 시 데이터 보존
 
-아래는 초기 5개 테스트의 실행 화면입니다. 현재 [테스트 코드](test_budget.py)는 재실행, 부분 등록, 파일 교체 실패, 종료 코드, 다단계 병합 등을 포함해 13개를 검사합니다.
+아래는 초기 5개 테스트의 실행 화면입니다. 현재 [테스트 코드](test_budget.py)는 재실행, 부분 등록, 파일 교체 실패, 종료 코드, 다단계 병합 등을 포함해 14개를 검사합니다.
 
 <img src="docs/screenshots/14-tests.png" alt="실패 시 데이터 보존" width="699">
 

@@ -215,3 +215,39 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn("imported=16001", result.stdout)
         expected = sorted(range(16001), key=lambda i: (i % 28, i), reverse=True)
         self.assertEqual([int(t.memo) for t in Repository(self.root).records()], expected)
+
+    def test_four_files_across_processes(self):
+        import json
+
+        self.command("category", "add", "-name", "cafe")
+        added = self.command("add", data="2024-01-15\nexpense\ncafe\n15000\n점심\nmeal\n")
+        tx_id = added.stdout.split("id=")[1].strip()
+        self.command("budget", "set", "-month", "2024-01", "-amount", "14000")
+        rule = self.command("repeat", "add", data="2024-01-31\nexpense\ncafe\n5000\n간식\n\n")
+        rule_id = rule.stdout.split("id=")[1].strip()
+
+        def rows(name):
+            with (self.root / f"{name}.jsonl").open(encoding="utf-8") as file:
+                return [json.loads(line) for line in file]
+
+        self.assertIn({"name": "cafe"}, rows("categories"))
+        self.assertEqual(rows("transactions")[0]["id"], tx_id)
+        self.assertEqual(rows("budgets"), [{"month": "2024-01", "amount": 14000}])
+        self.assertEqual(rows("rules")[0]["id"], rule_id)
+        self.assertIn("cafe", self.command("category", "list").stdout)
+        found = self.command("search", "-category", "cafe").stdout
+        self.assertIn(tx_id, found)
+        self.assertIn("15000", found)
+        self.assertIn("14000원", self.command("budget", "get", "-month", "2024-01").stdout)
+        self.assertIn(rule_id, self.command("repeat", "list").stdout)
+        self.assertIn("초과 1000원", self.command("summary", "-month", "2024-01").stdout)
+
+        # 실제 거래가 없어도 반복 규칙이 참조하는 카테고리는 보호한다.
+        self.command("delete", "-id", tx_id)
+        blocked = self.command("category", "remove", "-name", "cafe", status=1)
+        self.assertIn("사용 중", blocked.stderr)
+        self.assertEqual(blocked.stdout, "")
+        self.assertIn({"name": "cafe"}, rows("categories"))
+        self.command("repeat", "remove", "-id", rule_id)
+        self.command("category", "remove", "-name", "cafe")
+        self.assertNotIn({"name": "cafe"}, rows("categories"))
