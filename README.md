@@ -192,100 +192,116 @@ def make(self, fields: dict[str, str], old: Transaction | None = None) -> Transa
 
 ## 기능별 실행 예시
 
-아래 예시는 별도 시연 장부를 기준으로 합니다.
+아래 화면은 별도 시연 장부에서 실행한 결과입니다. 화면의 `b`는 `python3 -m budget_app -data-dir "$D"`를 실행하는 셸 함수입니다. `$D`는 시연 장부 폴더, `$TX`는 수정·삭제할 거래 ID입니다.
 
-### 01. 메인 메뉴와 도움말
+### 01. 검색 명령 도움말
 
-명령 없이 실행하면 12개 기능을 번호로 선택할 수 있습니다. 하위 명령도 도움말을 제공합니다.
+`search -help`로 기간, 거래 유형, 카테고리, 메모, 태그 검색 옵션을 확인할 수 있습니다.
 
-<!-- ![메인 메뉴와 도움말](docs/screenshots/01-menu.png) -->
+<img src="docs/screenshots/01-menu.png" alt="검색 명령 도움말" width="661">
 
 ### 02. 카테고리 등록
 
 직접 만든 카테고리도 거래에 사용할 수 있습니다.
 
-<!-- ![카테고리 등록](docs/screenshots/02-category.png) -->
+<img src="docs/screenshots/02-category.png" alt="카테고리 등록" width="252">
 
 ### 03. 대화형 거래 추가
 
 입력한 거래를 저장하고 고유 ID를 발급합니다.
 
-<!-- ![대화형 거래 추가](docs/screenshots/03-add.png) -->
+<img src="docs/screenshots/03-add.png" alt="대화형 거래 추가" width="485">
 
 ### 04. CSV 일괄 등록
 
 헤더가 있는 UTF-8 CSV를 읽고 등록 건수를 표시합니다.
 
-<!-- ![CSV 일괄 등록](docs/screenshots/04-import.png) -->
+<img src="docs/screenshots/04-import.png" alt="CSV 일괄 등록" width="262">
 
 ### 05. 최신순 목록과 출력 정렬
 
 날짜 내림차순으로 표시하고 조회 건수를 제한합니다. 한글과 영문의 표시 폭을 반영해 열을 맞춥니다.
 
-<!-- ![최신순 목록과 출력 정렬](docs/screenshots/05-list.png) -->
+<img src="docs/screenshots/05-list.png" alt="최신순 목록과 출력 정렬" width="817">
 
 ### 06. 조건 검색
 
 기간, 카테고리, 타입, 메모, 태그를 동시에 적용합니다.
 
-<!-- ![조건 검색](docs/screenshots/06-search.png) -->
+<img src="docs/screenshots/06-search.png" alt="조건 검색" width="816">
 
 ### 07. 월 예산과 지출 순위
 
-월별 수입과 지출을 합산하고 예산 사용률과 초과 금액을 계산합니다.
+1월 지출은 35,000원으로 예산 30,000원의 116.7%입니다. 초과 금액 5,000원이 경고로 표시됩니다.
 
-<!-- ![월 예산과 지출 순위](docs/screenshots/07-budget.png) -->
+<img src="docs/screenshots/07-budget.png" alt="월 예산과 지출 순위" width="461">
 
 ### 08. CSV 내보내기
 
 월 또는 날짜 구간을 선택해 내보내며 쉼표가 든 태그도 보존합니다.
 
-<!-- ![CSV 내보내기](docs/screenshots/08-export.png) -->
+<img src="docs/screenshots/08-export.png" alt="CSV 내보내기" width="538">
 
 ### 09. 거래 수정
 
-ID로 지정한 거래의 일부 필드만 변경할 수 있습니다.
+03번에서 등록한 거래의 ID를 유지하면서 금액을 15,000원에서 13,000원으로, 메모를 점심에서 저녁으로 수정했습니다.
 
-<!-- ![거래 수정](docs/screenshots/09-update.png) -->
+<img src="docs/screenshots/09-update.png" alt="거래 수정" width="816">
 
 ### 10. 입력 검증과 오류 종료
 
 잘못된 날짜와 금액을 거부하고 기존 거래를 유지합니다.
 
-<!-- ![입력 검증과 오류 종료](docs/screenshots/10-errors.png) -->
+<img src="docs/screenshots/10-errors.png" alt="입력 검증과 오류 종료" width="817">
 
 ### 11. 삭제와 참조 보호
 
 사용 중인 카테고리는 삭제를 막습니다. 거래를 삭제한 뒤에는 해당 카테고리를 제거할 수 있습니다.
 
-<!-- ![삭제와 참조 보호](docs/screenshots/11-delete.png) -->
+<img src="docs/screenshots/11-delete.png" alt="삭제와 참조 보호" width="665">
 
 ### 12. 반복 내역 생성
 
-시작일을 기준으로 월별 거래를 생성합니다. 말일을 보정하고 같은 월의 중복 생성을 막습니다.
+1월 31일에 시작한 월세 규칙을 2024년 2월에 적용하면 해당 월의 마지막 날인 2월 29일에 거래가 생성됩니다.
 
-<!-- ![반복 내역 생성](docs/screenshots/12-repeat.png) -->
+<img src="docs/screenshots/12-repeat.png" alt="반복 내역 생성" width="821">
 
 ### 13. 영구 저장과 백업
 
 거래, 카테고리, 예산, 반복 규칙을 별도 JSONL 파일에 저장하고 ZIP으로 백업합니다.
 
-<!-- ![영구 저장과 백업](docs/screenshots/13-backup.png) -->
+<img src="docs/screenshots/13-backup.png" alt="영구 저장과 백업" width="512">
 
 ### 14. 실패 시 데이터 보존
 
 자동 테스트는 파일 교체 실패와 잘못된 CSV 입력 후 기존 데이터가 유지되는지 검사합니다.
 
-<!-- ![실패 시 데이터 보존](docs/screenshots/14-tests.png) -->
+<img src="docs/screenshots/14-tests.png" alt="실패 시 데이터 보존" width="699">
 
 ### 15. 제너레이터와 원자적 저장
 
 거래를 한 행씩 읽고 변경 시 임시 파일을 디스크에 기록한 뒤 원본과 교체합니다.
 
-<!-- ![제너레이터와 원자적 저장](docs/screenshots/15-stream.png) -->
+**제너레이터가 검증한 거래를 한 건씩 전달하는 코드**
+
+<img src="docs/screenshots/15-stream1.png" alt="제너레이터가 검증한 거래를 한 건씩 전달하는 코드" width="788">
+
+**임시 파일을 디스크에 기록하고 원본을 교체하는 코드**
+
+<img src="docs/screenshots/15-stream2.png" alt="임시 파일을 디스크에 기록하고 원본을 교체하는 코드" width="698">
 
 ### 16. 타입 힌트와 예외 처리 데코레이터
 
 거래 필드의 타입을 선언하고 공통 오류 처리를 진입점에 적용합니다.
 
-<!-- ![타입 힌트와 예외 처리 데코레이터](docs/screenshots/16-design.png) -->
+**Transaction 데이터 클래스의 필드별 타입 힌트**
+
+<img src="docs/screenshots/16-design1.png" alt="Transaction 데이터 클래스의 필드별 타입 힌트" width="407">
+
+**오류 메시지와 종료 코드를 처리하는 handle_errors 정의**
+
+<img src="docs/screenshots/16-design2.png" alt="오류 메시지와 종료 코드를 처리하는 handle_errors 정의" width="790">
+
+**main 함수에 적용한 예외 처리 데코레이터**
+
+<img src="docs/screenshots/16-design3.png" alt="main 함수에 적용한 예외 처리 데코레이터" width="414">
