@@ -1,4 +1,5 @@
 import argparse
+import csv
 import sys
 import unicodedata
 from functools import wraps
@@ -6,9 +7,35 @@ from itertools import chain, islice
 from pathlib import Path
 from typing import Callable, Iterable
 
-from .models import Transaction, positive, month, day
+from .models import Transaction, ValidationError, positive, month, day
 from .service import Ledger, FIELDS
 from .storage import Repository, locked
+
+
+def error_hint(exc: Exception) -> str:
+    if isinstance(exc, FileExistsError):
+        return "기존 파일은 보호됩니다. 새 파일명을 지정하세요"
+    if isinstance(exc, FileNotFoundError):
+        return "입력 파일과 출력 폴더의 경로를 확인하세요. 공백이 있으면 따옴표로 감싸세요"
+    if isinstance(exc, PermissionError):
+        return "저장 폴더의 읽기·쓰기 권한과 파일 잠금 상태를 확인하세요"
+    if isinstance(exc, UnicodeDecodeError):
+        return "파일을 UTF-8로 저장한 뒤 다시 시도하세요"
+    if isinstance(exc, csv.Error):
+        return "CSV 따옴표와 줄바꿈을 확인하세요. 전체 가져오기를 취소했습니다"
+    if isinstance(exc, OSError):
+        return "저장 공간과 폴더 권한을 확인하고 재시도 전에 list로 저장 결과를 확인하세요"
+    if isinstance(exc, ValidationError):
+        return exc.hint
+    return "입력값과 파일 형식을 확인하세요. 명령별 -help를 참고하세요"
+
+
+def show_error(exc: Exception) -> None:
+    print(f"[오류] {exc}\n[힌트] {error_hint(exc)}", file=sys.stderr)
+
+
+def report_row(number: int, reason: str) -> None:
+    print(f"[오류] CSV {number}행: {reason}", file=sys.stderr)
 
 
 def handle_errors(func: Callable[[], None]) -> Callable[[], int]:
@@ -21,10 +48,7 @@ def handle_errors(func: Callable[[], None]) -> Callable[[], int]:
             print("\n[오류] 입력 중단\n[힌트] 명령을 다시 실행하세요", file=sys.stderr)
             return 130
         except Exception as exc:
-            hint = "입력값과 파일 형식·경로·권한을 확인하세요. 명령별 -help를 참고하세요"
-            if isinstance(exc, FileExistsError):
-                hint = "기존 파일은 보호됩니다. 새 파일명을 지정하세요"
-            print(f"[오류] {exc}\n[힌트] {hint}", file=sys.stderr)
+            show_error(exc)
             return 1
     return run
 
@@ -66,7 +90,10 @@ def parser() -> Parser:
             p.option("type", choices=["income", "expense"])
             for key in ("category", "q", "tag"):
                 p.option(key)
-    commands.add_parser("import", help="CSV 가져오기").option("from", dest="source", required=True)
+    p = commands.add_parser("import", help="CSV 가져오기")
+    p.option("from", dest="source", required=True)
+    p.option("partial", action="store_true",
+             help="검증을 통과한 행만 저장 (기본은 오류 발생 시 전체 취소)")
     p = commands.add_parser("summary", help="월별 요약")
     p.option("month", required=True, metavar="YYYY-MM")
     p.option("top", default="5", help="기본 5개")
@@ -118,9 +145,9 @@ def prompt(ledger: Ledger) -> Transaction:
         elif key == "amount":
             positive(value)
         elif key == "type" and value not in ("income", "expense"):
-            raise ValueError("income 또는 expense를 입력하세요")
+            raise ValidationError("잘못된 거래 타입입니다", "수입은 income, 지출은 expense를 사용하세요")
         elif key == "category" and value not in ledger.repo.categories:
-            raise ValueError("미등록 카테고리입니다. category add로 먼저 등록하세요")
+            raise ValidationError("미등록 카테고리입니다", "category add로 먼저 등록하세요")
         fields[key] = value
     return ledger.make(fields)
 
@@ -163,7 +190,18 @@ def execute(a: argparse.Namespace, ledger: Ledger) -> None:
         count = ledger.export(Path(a.out), a.month or "", a.start or "", a.end or "")
         print(f"[완료] {a.out} ({count}건)")
     elif cmd == "import":
-        print(f"[완료] imported={ledger.load(Path(a.source))}, skipped=0")
+        result = ledger.load(Path(a.source), partial=a.partial, on_error=report_row)
+        if result.failed and not result.imported:
+            raise ValidationError(
+                f"CSV 등록 취소: imported=0, valid={result.valid}, failed={result.failed}",
+                "저장된 행이 없습니다. 표시된 오류 행을 수정하고 다시 가져오세요",
+            )
+        if result.failed:
+            print(f"[부분 완료] imported={result.imported}, skipped={result.failed}")
+            print("[힌트] 정상 행은 이미 저장했습니다. 실패한 행만 수정해 별도 CSV로 가져오세요",
+                  file=sys.stderr)
+            raise SystemExit(3)
+        print(f"[완료] imported={result.imported}, skipped=0")
     elif cmd == "backup":
         print("[백업 완료]", repo.backup())
     elif cmd == "repeat":
@@ -240,6 +278,8 @@ def menu_args(choice: str) -> list[str]:
             ask("id", "규칙 ID")
     elif cmd == "import":
         ask("from", "가져올 CSV 경로")
+        if input("오류 행을 제외하고 정상 행만 저장할까요? [y/N] ").strip().lower() in ("y", "yes"):
+            args.append("-partial")
     elif cmd == "export":
         ask("out", "새 CSV 경로")
         ask("month", "월 YYYY-MM, 기간 지정은 엔터", True)
@@ -273,7 +313,7 @@ def menu(root: Path, cli: Parser) -> None:
         except SystemExit:
             continue
         except Exception as exc:
-            print(f"[오류] {exc}\n[힌트] 입력값과 파일 경로를 확인하고 다시 선택하세요", file=sys.stderr)
+            show_error(exc)
 
 
 @handle_errors

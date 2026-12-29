@@ -1,17 +1,24 @@
 import csv
 from calendar import monthrange
 from collections import Counter
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from heapq import merge
 from itertools import chain, islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Iterable, Iterator
+from typing import Callable, Iterable, Iterator
 
-from .models import Transaction, new_id, positive, day, month
+from .models import Transaction, ValidationError, new_id, positive, day, month
 from .storage import Repository, atomic
 
 FIELDS = ("date", "type", "category", "amount", "memo", "tags")
+
+
+@dataclass
+class ImportResult:
+    valid: int = 0
+    failed: int = 0
+    imported: int = 0
 
 
 class Ledger:
@@ -33,7 +40,7 @@ class Ledger:
     def change(self, identifier: str, fields: dict[str, str] | None) -> None:
         old = next((t for t in self.repo.records() if t.id == identifier), None)
         if old is None:
-            raise ValueError("없는 데이터입니다. list에서 id를 확인하세요")
+            raise ValidationError("없는 데이터입니다", "같은 장부의 list에서 TX-로 시작하는 전체 ID를 복사하세요")
         rest = (t for t in self.repo.records() if t.id != identifier)
         if fields is None:
             self.repo.write(rest)
@@ -56,7 +63,10 @@ class Ledger:
             if len(cats) == 1:
                 raise ValueError("카테고리를 하나 이상 남겨 주세요")
             if any(t.category == name for t in chain(self.repo.records(), self.repo.records("rules"))):
-                raise ValueError("거래 또는 반복 규칙에서 사용 중인 카테고리입니다")
+                raise ValidationError(
+                    "거래 또는 반복 규칙에서 사용 중인 카테고리입니다",
+                    "search -category 이름 및 repeat list로 참조 내역을 확인하세요",
+                )
             cats.remove(name)
         self.repo.save_categories()
 
@@ -134,44 +144,59 @@ class Ledger:
                 count += 1
         return count
 
-    def csv_rows(self, path: Path) -> Iterator[Transaction]:
+    def csv_rows(self, path: Path, result: ImportResult,
+                 on_error: Callable[[int, str], None]) -> Iterator[Transaction]:
         with path.open(encoding="utf-8-sig", newline="") as file:
             reader = csv.DictReader(file, strict=True)
             names = reader.fieldnames or []
             if not set(FIELDS[:4]) <= set(names) <= set(FIELDS) or len(set(names)) != len(names):
-                raise ValueError(f"CSV 헤더를 확인하세요: {','.join(FIELDS)}")
+                raise ValidationError("CSV 헤더가 올바르지 않습니다", f"첫 줄 예시: {','.join(FIELDS)}")
+            # 파싱 오류는 행 경계를 신뢰할 수 없어 부분 모드에서도 중단한다.
             for row in reader:
                 try:
                     if None in row or None in row.values():
                         raise ValueError("열 개수가 헤더와 다릅니다")
-                    yield self.make(row)
+                    tx = self.make(row)
                 except ValueError as exc:
-                    raise ValueError(f"CSV {reader.line_num}행: {exc}") from exc
+                    result.failed += 1
+                    detail = f"{exc} ({exc.hint})" if isinstance(exc, ValidationError) else str(exc)
+                    on_error(reader.line_num, detail)
+                    continue
+                result.valid += 1
+                yield tx
 
-    def load(self, path: Path) -> int:
-        # 정렬된 작은 파일들을 두 개씩 병합해 메모리와 열린 파일 수를 제한한다.
-        count = 0
+    def load(self, path: Path, *, partial: bool,
+             on_error: Callable[[int, str], None]) -> ImportResult:
+        result = ImportResult()
         with TemporaryDirectory(dir=self.repo.root) as folder:
             tmp = Repository(Path(folder))
             tmp.categories = self.repo.categories
-            rows = self.csv_rows(path)
+            rows = self.csv_rows(path, result, on_error)
             runs: list[str] = []
             while batch := list(islice(rows, 1000)):
-                count += len(batch)
-                name = str(count)
+                name = str(len(runs))
                 tmp.write(sorted(reversed(batch), key=Transaction.order), name)
                 runs.append(name)
+            if result.failed and not partial:
+                return result
+
+            # 같은 날짜면 CSV에서 뒤에 입력된 거래를 먼저 보여 준다.
             runs.reverse()
-            while len(runs) > 1:
-                paired = []
-                for i in range(0, len(runs), 2):
-                    pair = runs[i:i+2]
-                    name = pair[0] + "m"
-                    tmp.write(merge(*(tmp.records(p) for p in pair), key=Transaction.order), name)
-                    for p in pair:
+            # 한 번에 최대 16개 파일을 열어 중간 파일 재작성 횟수를 줄인다.
+            fan_in = 16
+            while len(runs) > fan_in:
+                next_runs = []
+                for i in range(0, len(runs), fan_in):
+                    group = runs[i:i+fan_in]
+                    name = group[0] + "m"
+                    streams = (tmp.records(p) for p in group)
+                    tmp.write(merge(*streams, key=Transaction.order), name)
+                    for p in group:
                         tmp.path(p).unlink()
-                    paired.append(name)
-                runs = paired
+                    next_runs.append(name)
+                runs = next_runs
             if runs:
-                self.insert(tmp.records(runs[0]))
-        return count
+                streams = (tmp.records(p) for p in runs)
+                self.insert(merge(*streams, key=Transaction.order))
+                result.imported = result.valid
+        return result
